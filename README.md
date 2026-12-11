@@ -1,164 +1,130 @@
 # Canecas Shop
 
-Sistema web de e-commerce de canecas personalizadas, desenvolvido para a disciplina **Software Product**. O projeto conta com arquitetura em camadas (Apresentação / Negócio / Dados), com back-end em Flask (Python), banco de dados PostgreSQL e execução via Docker.
+[![CI](https://github.com/Alekswop1984/Loja-de-Canecas/actions/workflows/ci.yml/badge.svg)](https://github.com/Alekswop1984/Loja-de-Canecas/actions/workflows/ci.yml)
 
-**Autor:** Alex Wagner Olímpio Pires — RA 2403006 (projeto individual)
+E-commerce de canecas personalizadas: catálogo, carrinho de compras e finalização de pedido com baixa de estoque. Construído em **Flask + PostgreSQL**, com arquitetura em camadas, 50 testes automatizados e execução em Docker.
 
-## 🛠 Tecnologias Utilizadas
+**Aplicação online:** https://canecas-shop.onrender.com
+*(plano gratuito — o primeiro acesso pode levar cerca de 1 minuto para "acordar" o servidor)*
 
-* **Front-end:** HTML5, CSS3 e templates Jinja2 (renderizados pelo Flask).
-* **Back-end:** Python 3, Flask 3.0.3, Gunicorn.
-* **Banco de Dados:** PostgreSQL (Aiven), acesso via psycopg2 com consultas parametrizadas.
-* **Testes:** pytest (testes unitários de regra de negócio e testes de rotas com `test_client`).
-* **Infraestrutura:** Docker, GitHub Actions (CI) e Render (deploy).
+---
 
-## 🏗 Arquitetura
+## O que o sistema faz
 
-O código é dividido em três camadas, e cada uma só conversa com a camada vizinha:
+**Catálogo** — vitrine de produtos com imagem e preço, e página de detalhe com as variantes de cada caneca (cor, modelo) e o estoque de cada uma.
+
+**Carrinho** — adicionar, alterar quantidade, remover e esvaziar. O carrinho vive na sessão do navegador, em cookie assinado, sem exigir cadastro. Contador de itens visível em todas as páginas.
+
+**Checkout** — formulário de endereço com validação no servidor, gravação do pedido e baixa automática de estoque, tudo em uma única transação. Tela de confirmação protegida por sessão, acessível só por quem finalizou a compra.
+
+## Decisões técnicas
+
+**Arquitetura em camadas.** Cada camada só conversa com a vizinha:
 
 ```
-app.py + templates/     -> Apresentação (rotas Flask e páginas HTML)
-services/               -> Negócio (regras do carrinho, preços, estoque)
-database/               -> Dados (conexão e consultas SQL)
-tests/                  -> Testes automatizados
+app.py + templates/     ->  Apresentação (rotas Flask e páginas Jinja2)
+services/               ->  Negócio (carrinho, preços, estoque, validações)
+database/               ->  Dados (conexão e SQL parametrizado)
+tests/                  ->  Testes automatizados
 ```
 
-As regras de negócio ficam em funções puras dentro de `services/`: elas recebem o carrinho atual e devolvem um novo carrinho, sem depender do Flask nem da sessão. Por isso podem ser testadas isoladamente.
+**Regras de negócio como funções puras.** As funções de `services/` recebem o carrinho atual e devolvem um **novo** carrinho, sem depender do Flask nem da sessão. Isso permite testá-las isoladamente, sem subir servidor nem banco — é o que explica os 50 testes rodarem em segundos.
 
-## 📋 Funcionalidades do Sistema (ACs)
+**`Decimal` para dinheiro.** Valores em reais nunca passam por `float`. Todo cálculo de preço, subtotal e total usa `Decimal` com arredondamento explícito, evitando os erros clássicos de ponto flutuante em somas de centavos.
 
-O sistema é entregue em etapas, uma para cada avaliação:
+**SQL parametrizado.** Todas as consultas usam placeholders do psycopg2, nunca concatenação de strings, prevenindo injeção de SQL.
 
-### 1. Catálogo de Produtos (AC1) — concluída
+**Transação única no checkout.** A criação do pedido, a inserção dos itens e a baixa de estoque acontecem na mesma transação: se qualquer passo falhar, nada é gravado.
 
-* Listagem dos produtos (canecas) em uma vitrine com imagem e preço.
-* Página de detalhes do produto, com as opções (variantes) disponíveis e o estoque de cada uma.
-* Conexão com o banco PostgreSQL e criação da estrutura de tabelas na inicialização.
+**Estoque validado duas vezes.** Ao adicionar no carrinho e de novo no momento do checkout, porque o estoque pode mudar entre uma coisa e outra.
 
-### 2. Carrinho de Compras (AC2) — concluída
+## Como executar
 
-* Adicionar uma opção de caneca ao carrinho direto da página do produto (botão "Esgotado" quando não há estoque).
-* Página do carrinho (`/carrinho`) com imagem, preço unitário, quantidade, subtotal de cada item e **total do pedido**.
-* Alterar a quantidade, remover um item ou esvaziar o carrinho.
-* Contador de itens no cabeçalho, visível em todas as páginas: `Carrinho (3)`.
-* Mensagens de feedback ao usuário (item adicionado, estoque insuficiente, carrinho esvaziado).
+### Opção 1 — Python local + Postgres em Docker (mais rápido)
 
-**Regras de negócio implementadas:**
-
-* Só é possível adicionar uma opção que existe e tem estoque.
-* A quantidade no carrinho nunca ultrapassa o estoque da opção.
-* Atualizar a quantidade para 0 (ou menos) remove o item.
-* Valores em reais são calculados com `Decimal`, sem erros de ponto flutuante.
-* O carrinho fica guardado na sessão do navegador (cookie assinado), sem exigir login.
-
-**Rotas do carrinho:**
-
-| Método | Rota | Ação |
-|--------|------|------|
-| GET | `/carrinho` | Exibe o carrinho e o total |
-| POST | `/carrinho/adicionar/<id>` | Adiciona uma opção ao carrinho |
-| POST | `/carrinho/atualizar/<id>` | Altera a quantidade de um item |
-| POST | `/carrinho/remover/<id>` | Remove um item |
-| POST | `/carrinho/limpar` | Esvazia o carrinho |
-
-### 3. Finalização do Pedido (AC3) — concluída
-
-* Botão "Finalizar pedido" no carrinho (desabilitado quando há itens com estoque insuficiente).
-* Página de checkout (`/checkout`) com formulário de endereço de entrega e resumo dos itens.
-* Validação server-side dos campos de endereço (nome, rua, cidade, UF válida, CEP com 8 dígitos).
-* Gravação do pedido nas tabelas `pedidos` e `itens_pedido`, com baixa automática do estoque.
-* Tela de confirmação (`/pedido/<id>/confirmacao`) exibindo itens, total e endereço do pedido.
-* Carrinho esvaziado automaticamente após a conclusão do pedido.
-* Acesso à confirmação protegido por sessão (somente quem finalizou pode ver).
-
-**Regras de negócio implementadas:**
-
-* O checkout só é acessível com carrinho não-vazio e sem itens com estoque insuficiente.
-* Todos os campos de endereço são obrigatórios; UF é validada contra a lista oficial de estados.
-* CEP aceita formato com ou sem traço e é normalizado para 8 dígitos.
-* O estoque é conferido novamente no momento do checkout, não só ao adicionar ao carrinho.
-* A criação do pedido, a inserção dos itens e a baixa de estoque ocorrem numa única transação
-  (se qualquer passo falhar, nada é gravado).
-
-**Rotas do checkout:**
-
-| Método | Rota | Ação |
-|--------|------|------|
-| GET | `/checkout` | Formulário de endereço + resumo |
-| POST | `/checkout` | Grava o pedido e redireciona à confirmação |
-| GET | `/pedido/<id>/confirmacao` | Exibe confirmação do pedido |
-
-### 4. Integração Completa (Entrega Final) — planejada
-
-* Integração de todos os módulos, ajustes finais e apresentação do sistema completo.
-
-## 🚀 Como Executar o Projeto
-
-O projeto roda em um container Docker e se conecta a um banco PostgreSQL hospedado na nuvem.
-
-### Pré-requisitos
-
-* [Docker](https://www.docker.com/) instalado e em execução.
-* [Git](https://git-scm.com/) para clonar o repositório.
-* As credenciais do banco de dados (`DATABASE_URL`). Por segurança elas **não** ficam no repositório; solicite ao autor.
-
-### Passo a Passo
-
-**1. Clone o repositório:**
+**1.** Suba um PostgreSQL:
 
 ```bash
-git clone https://github.com/AlexOlimpio/canecas-shop.git
-cd canecas-shop
+docker run -d --name canecas-db \
+  -e POSTGRES_USER=canecas -e POSTGRES_PASSWORD=canecas -e POSTGRES_DB=canecas \
+  -p 5432:5432 postgres:16
 ```
 
-**2. Crie o arquivo `.env` na raiz do projeto** com o conteúdo abaixo (substitua pelos valores reais):
+**2.** Crie um arquivo `.env` na raiz:
 
 ```env
-DATABASE_URL=postgresql://usuario:senha@host:porta/banco?sslmode=require
-SECRET_KEY=uma-chave-secreta-qualquer
+DATABASE_URL=postgresql://canecas:canecas@localhost:5432/canecas
+SECRET_KEY=qualquer-coisa-para-desenvolvimento
 ```
 
-**3. Construa a imagem Docker:**
-
-```bash
-docker build -t canecas-shop .
-```
-
-**4. Inicie a aplicação:**
-
-```bash
-docker run --rm -p 5000:5000 --env-file .env -v ${PWD}:/app canecas-shop gunicorn --reload --bind 0.0.0.0:5000 app:app
-```
-
-**5. Acesse no navegador:** http://localhost:5000
-
-> No Linux/macOS use `$(pwd)` no lugar de `${PWD}`.
-
-### Sem Docker (opcional)
-
-Com Python 3 instalado e o `.env` configurado:
+**3.** Instale as dependências e rode:
 
 ```bash
 pip install -r requirements.txt
 flask --app app run --port 5000
 ```
 
-## 🧪 Testes Automatizados
+**4.** Abra http://localhost:5000 — as tabelas e alguns produtos de exemplo são criados automaticamente na primeira execução.
 
-O projeto tem 50 testes: regras do carrinho e do pedido (services), rotas HTTP do carrinho e do checkout, e o catálogo da AC1. Para executar com Docker:
+### Opção 2 — tudo em Docker
 
 ```bash
-docker run --rm --env-file .env -v ${PWD}:/app canecas-shop sh -c "pip install -q pytest && python -m pytest -q"
+docker network create canecas-net
+
+docker run -d --name canecas-db --network canecas-net \
+  -e POSTGRES_USER=canecas -e POSTGRES_PASSWORD=canecas -e POSTGRES_DB=canecas \
+  postgres:16
+
+docker build -t canecas-shop .
+
+docker run --rm --network canecas-net -p 5000:5000 \
+  -e DATABASE_URL=postgresql://canecas:canecas@canecas-db:5432/canecas \
+  -e SECRET_KEY=qualquer-coisa-para-desenvolvimento \
+  canecas-shop
 ```
 
-Ou localmente: `pip install pytest && python -m pytest -q`.
+> Aqui o host do banco é `canecas-db`, o nome do container, e não `localhost` — os dois containers se enxergam pela rede `canecas-net`.
 
-A cada `push`, o GitHub Actions ("CI - Testes Automatizados") roda a suíte completa.
+### Banco em nuvem
 
-## 🔗 Links do Projeto
+Para apontar a um PostgreSQL gerenciado (Aiven, Neon, RDS), basta trocar a `DATABASE_URL` e acrescentar `?sslmode=require` ao final.
 
-* **Repositório:** https://github.com/AlexOlimpio/canecas-shop
-* **Quadro de tarefas (GitHub Projects):** https://github.com/users/AlexOlimpio/projects/2
-* **Aplicação online (Render):** https://canecas-shop.onrender.com
-  *(plano gratuito: o primeiro acesso pode levar cerca de 1 minuto para "acordar" o servidor)*
-* **Vídeo de apresentação da AC2:** [adicionar link]
+## Testes
+
+50 testes cobrindo regras de carrinho e pedido, rotas HTTP de carrinho e checkout, e o catálogo:
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+A cada `push`, o GitHub Actions sobe um PostgreSQL temporário e roda a suíte completa — é o badge no topo deste arquivo.
+
+## Rotas
+
+| Método | Rota | Ação |
+|--------|------|------|
+| GET | `/` | Catálogo de produtos |
+| GET | `/produto/<id>` | Detalhe do produto e suas variantes |
+| GET | `/carrinho` | Carrinho com subtotais e total |
+| POST | `/carrinho/adicionar/<id>` | Adiciona uma variante ao carrinho |
+| POST | `/carrinho/atualizar/<id>` | Altera a quantidade de um item |
+| POST | `/carrinho/remover/<id>` | Remove um item |
+| POST | `/carrinho/limpar` | Esvazia o carrinho |
+| GET | `/checkout` | Formulário de endereço e resumo |
+| POST | `/checkout` | Grava o pedido e baixa o estoque |
+| GET | `/pedido/<id>/confirmacao` | Confirmação do pedido |
+
+## Stack
+
+**Back-end:** Python 3.12, Flask 3.0.3, Gunicorn
+**Banco:** PostgreSQL, acesso via psycopg2
+**Front-end:** HTML5, CSS3, templates Jinja2
+**Testes:** pytest
+**Infra:** Docker, GitHub Actions, Render
+
+---
+
+Projeto acadêmico individual, desenvolvido para a disciplina de Software Product e entregue em etapas incrementais: catálogo, carrinho e checkout.
+
+**Autor:** Alex Wagner Olímpio Pires
